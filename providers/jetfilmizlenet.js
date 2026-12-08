@@ -153,7 +153,7 @@ function findFilmPage(titleTr, titleEn) {
 }
 
 function parseFilmPage(html) {
-  var result = { iframeSrc: null, pixeldrains: [] };
+  var result = { iframeSrc: null, pixeldrains: [], filmId: null, sources: [] };
   var iframeRe = /<iframe[^>]+(?:data-litespeed-src|src)="([^"]+)"/gi;
   var m;
   while ((m = iframeRe.exec(html)) !== null) {
@@ -161,6 +161,23 @@ function parseFilmPage(html) {
   }
   var pdRe = /href="(https?:\/\/pixeldrain\.com\/u\/[^"]+)"/g;
   while ((m = pdRe.exec(html)) !== null) result.pixeldrains.push(m[1]);
+  // Film id + player kaynaklari (jetplayer AJAX icin gerekli)
+  var fidRe = /<input[^>]*name=["']film_id["'][^>]*value=["']([^"']+)["']/i;
+  if (!fidRe.test(html)) fidRe = /<input[^>]*value=["']([^"']+)["'][^>]*name=["']film_id["']/i;
+  var fidM = html.match(fidRe);
+  if (fidM) result.filmId = fidM[1];
+  var srcRe = /<button[^>]*class=["'][^"']*player-source-btn[^"']*["'][^>]*>/gi;
+  while ((m = srcRe.exec(html)) !== null) {
+    var tag = m[0];
+    var idxM = tag.match(/data-source-index=["']([^"']+)["']/i);
+    var typeM = tag.match(/data-player-type=["']([^"']+)["']/i);
+    if (idxM) {
+      result.sources.push({
+        index: idxM[1],
+        playerType: typeM ? typeM[1] : 'dublaj'
+      });
+    }
+  }
   return result;
 }
 

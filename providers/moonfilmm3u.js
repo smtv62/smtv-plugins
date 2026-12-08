@@ -51,8 +51,28 @@ async function getStreams(tmdbId, mediaType) {
             }
         }
 
-        const lines = cachedM3U[selectedURL].split('\n');
+        // Bazi kayitlar yanlis dosyaya dusmus olabilir (orn. Inception IMDb
+        // kaydi nuvio_diger.m3u icinde, basligin gectigi nuvio_i.m3u icinde degil).
+        // IMDb eslesmesi bulunamazsa yedek listeyi de tarayalim.
+        const urlsToScan = [selectedURL];
+        const digerURL = BASE_DIR + 'nuvio_diger.m3u';
+        if (selectedURL !== digerURL) urlsToScan.push(digerURL);
+
+        const lines = [];
+        for (const u of urlsToScan) {
+            if (u !== selectedURL && (!cachedM3U[u] || (Date.now() - (lastFetch[u] || 0) > 300000))) {
+                try {
+                    const extra = await fetch(u);
+                    if (extra.ok) {
+                        cachedM3U[u] = (await extra.text()).replace(/\r/g, '').replace(/^\uFEFF/, '');
+                        lastFetch[u] = Date.now();
+                    }
+                } catch (e) { /* yedek liste zorunlu degil */ }
+            }
+            if (cachedM3U[u]) lines.push(...cachedM3U[u].split('\n'));
+        }
         const results = [];
+        const seenUrls = {};
 
         for (let i = 0; i < lines.length; i++) {
             let line = lines[i].trim();
@@ -90,6 +110,8 @@ async function getStreams(tmdbId, mediaType) {
                     }
 
                     if (isMatch) {
+                        if (seenUrls[nextLine]) continue;
+                        seenUrls[nextLine] = true;
                         results.push({
                             url: nextLine,
                             name: rawName,
@@ -103,7 +125,10 @@ async function getStreams(tmdbId, mediaType) {
                 }
             }
         }
-        return results.sort((a, b) => b.score - a.score);
+        // IMDb eslesmesi (score 120) varsa yalnizca onlari dondur: yanlis film
+        // girdileri (olu host'lar dahil) elenmis olur.
+        const exact = results.filter((r) => r.score >= 120);
+        return (exact.length ? exact : results).sort((a, b) => b.score - a.score);
     } catch (e) {
         console.error(`[V${VERSION}] HATA: ${e.message}`);
         return [];

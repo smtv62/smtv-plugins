@@ -66,6 +66,16 @@ var __async = (__this, __arguments, generator) => {
     step((generator = generator.apply(__this, __arguments)).next());
   });
 };
+/* cheerio interop: paket __esModule:true ise ama `default` icermiyorsa
+   (cheerio v1), `__toESM` `default` alanini olusturmaz -> `.default.load` patlar.
+   Bu helper her iki durumda da calisan bir `{ default }` sarari dondurur. */
+var __cheerioInterop = (mod) => {
+  if (mod && mod.default && typeof mod.default.load === "function")
+    return mod;
+  if (mod && typeof mod.load === "function")
+    return { __esModule: true, default: mod, load: mod.load };
+  return mod;
+};
 
 // src/patronJetFilmizle/index.js
 var patronJetFilmizle_exports = {};
@@ -73,7 +83,7 @@ __export(patronJetFilmizle_exports, {
   getStreams: () => getStreams
 });
 module.exports = __toCommonJS(patronJetFilmizle_exports);
-var import_cheerio_without_node_native2 = __toESM(require("cheerio-without-node-native"));
+var import_cheerio_without_node_native2 = __cheerioInterop(require("cheerio-without-node-native"));
 
 // src/patronJetFilmizle/http.js
 var MAIN_URL = "https://jetfilmizle.app";
@@ -167,7 +177,7 @@ function getTmdbTitle(tmdbId, mediaType) {
 }
 
 // src/patronJetFilmizle/extractor.js
-var import_cheerio_without_node_native = __toESM(require("cheerio-without-node-native"));
+var import_cheerio_without_node_native = __cheerioInterop(require("cheerio-without-node-native"));
 var PROVIDER_TAG2 = "[PatronJetFilmizle]";
 function getVideoparkLink(iframeUrl, referer) {
   return __async(this, null, function* () {

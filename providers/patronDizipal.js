@@ -349,6 +349,67 @@ function getTmdbTitle(tmdbId, type) {
   });
 }
 
+/* dizipal /embed/ sayfasi asil player adresini base64 parcalariyla gizler:
+   var _=["aHR0","cHM6",...],u='';for(var i=0;i<_.length;i++)u+=atob(_[i]);
+   Parcalari cozup https://... player adresini donduruyoruz. */
+function dizipalInnerUrl(html) {
+  try {
+    let m = String(html || "").match(/var\s+_\s*=\s*\[([^\]]{10,})\]/);
+    if (!m)
+      return null;
+    let parts = m[1].match(/"[^"]+"/g);
+    if (!parts || parts.length < 4)
+      return null;
+    let out = "";
+    for (let p of parts) {
+      /* Kaynak JS string oldugu icin `\/` gibi escape'ler var (orn. "NGY\/" = "NGY/");
+         Cozulmezse 3. bayt (? isareti) kaybolur ve player 404 verir. */
+      let raw = p.slice(1, -1).replace(/\\(.)/g, "$1");
+      out += s0(raw);
+    }
+    out = out.trim();
+    return /^https?:\/\//.test(out) ? out : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/* dizipal /search yonu birden cok ayni isimli icerik donduruyor (orn. "Baslangic"
+   2010 ve 2017). Yanlisini secmemek icin TMDB yilini ayrica cekiyoruz. */
+var tmdbYearsCache = /* @__PURE__ */ new Map();
+function getTmdbYear(tmdbId, type) {
+  return __async(this, null, function* () {
+    if (!tmdbId)
+      return null;
+    let cleanId = String(tmdbId).trim().replace(/^tmdb:/i, "");
+    const mediaType = type === "tv" || type === "series" ? "tv" : "movie";
+    const cacheKey = `${mediaType}:${cleanId}`;
+    if (tmdbYearsCache.has(cacheKey)) {
+      return tmdbYearsCache.get(cacheKey);
+    }
+    const keys = getAllTmdbKeys();
+    for (const key of keys) {
+      try {
+        const url = `https://api.themoviedb.org/3/${mediaType}/${cleanId}?api_key=${key}&language=tr-TR`;
+        const res = yield fetchWithTimeout(url, { headers: { "Accept": "application/json" } }, 4e3);
+        if (res.ok) {
+          const data = yield res.json();
+          const raw = data.release_date || data.first_air_date || "";
+          const year = raw ? parseInt(String(raw).slice(0, 4), 10) : null;
+          if (year) {
+            tmdbYearsCache.set(cacheKey, year);
+            return year;
+          }
+        }
+        if (res.status === 429)
+          continue;
+      } catch (_) {
+      }
+    }
+    return null;
+  });
+}
+
 // src/patronDizipal/extractor.js
 var import_crypto_js = __toESM(require("crypto-js"));
 var TR_AUDIO_WORDS = ["t\xFCrk\xE7e", "turkish", "turkce", "dublaj", "trdual", "trdub", "ses-tr", "audio-tr", "tr-dub"];
@@ -1247,6 +1308,12 @@ function resolveDizipalPlayer(contentLink, baseUrl, jar) {
       if (embedUrl && embedUrl.startsWith("//")) {
         embedUrl = "https:" + embedUrl;
       }
+      if (embedUrl) {
+        embedUrl = embedUrl.replace(/&amp;/g, "&");
+        if (embedUrl.startsWith("/")) {
+          embedUrl = baseUrl + embedUrl;
+        }
+      }
       if (!embedUrl) {
         W(PROVIDER_NAME, "Video embed linki \xE7\xF6z\xFClemedi.", "warn");
         return [];
@@ -1266,6 +1333,7 @@ function resolveDizipalPlayer(contentLink, baseUrl, jar) {
       let embedHtml = yield embedRes.text();
       let subtitles = Wn(embedHtml, embedUrl);
       let hlsUrl = null;
+      let streamOrigin = embedOrigin;
       let embedHash = (_b = embedUrl.split("/").pop()) == null ? void 0 : _b.split("?")[0];
       if (embedHash && embedUrl.includes("imagestoo.com")) {
         try {
@@ -1315,22 +1383,64 @@ function resolveDizipalPlayer(contentLink, baseUrl, jar) {
           hlsUrl = mMatch2[1];
       }
       if (!hlsUrl) {
+        /* dizipal /embed/: sayfa base64 parcalariyla asil player'a yonlendirir.
+           Orada `var videoSrc = "..."` (mp4) ve `subtitlesData` bulunur. */
+        let innerUrl = dizipalInnerUrl(embedHtml);
+        if (innerUrl) {
+          W(PROVIDER_NAME, "Dizipal player sayfas\u0131 bulundu: " + innerUrl.slice(0, 72) + "...");
+          try {
+            let pRes = yield fetchWithTimeout(innerUrl, {
+              headers: {
+                "User-Agent": MOBILE_USER_AGENT,
+                Referer: embedUrl
+              }
+            }, 6e3);
+            if (pRes.ok) {
+              let pHtml = yield pRes.text();
+              let vsMatch = pHtml.match(/videoSrc\s*=\s*["']([^"']+)["']/);
+              if (vsMatch) {
+                hlsUrl = vsMatch[1];
+                try {
+                  streamOrigin = new URL(innerUrl).origin;
+                } catch (_) {
+                }
+                let subMatch = pHtml.match(/subtitlesData\s*=\s*(\[[\s\S]*?\])/);
+                if (subMatch) {
+                  try {
+                    let arr = JSON.parse(subMatch[1]);
+                    for (let s of arr) {
+                      if (s && s.url)
+                        subtitles.push({ url: s.url, label: s.label || "tr" });
+                    }
+                  } catch (_) {
+                  }
+                }
+              }
+            }
+          } catch (_) {
+          }
+        }
+      }
+      if (!hlsUrl) {
         W(PROVIDER_NAME, "Video ak\u0131\u015F adresi \xE7\xF6z\xFClemedi.", "warn");
         return [];
       }
       let m3u8Text = "";
-      try {
-        let m3u8Res = yield fetchWithTimeout(hlsUrl, {
-          headers: {
-            Referer: embedOrigin + "/",
-            Origin: embedOrigin,
-            "User-Agent": MOBILE_USER_AGENT
+      let isHls = /\.m3u8(\?|$)/i.test(hlsUrl);
+      if (isHls) {
+        try {
+          let m3u8Res = yield fetchWithTimeout(hlsUrl, {
+            headers: {
+              Referer: streamOrigin + "/",
+              Origin: streamOrigin,
+              "User-Agent": MOBILE_USER_AGENT
+            }
+          }, 2500);
+          if (m3u8Res.ok) {
+            m3u8Text = yield m3u8Res.text();
           }
-        }, 2500);
-        if (m3u8Res.ok) {
-          m3u8Text = yield m3u8Res.text();
+        } catch (_) {
         }
-      } catch (_) {
       }
       let inspection = Ge({
         m3u8Text,
@@ -1342,10 +1452,10 @@ function resolveDizipalPlayer(contentLink, baseUrl, jar) {
         url: hlsUrl,
         inspection,
         subtitles: inspection.subtitles,
-        format: "m3u8",
+        format: isHls ? "m3u8" : "mp4",
         headers: {
-          Referer: embedOrigin + "/",
-          Origin: embedOrigin,
+          Referer: streamOrigin + "/",
+          Origin: streamOrigin,
           "User-Agent": MOBILE_USER_AGENT
         }
       });
@@ -1501,7 +1611,7 @@ function getStreams(idObj, mediaType, seasonNum, episodeNum) {
       }
       for (let q of searchQueries) {
         W(PROVIDER_NAME, `[Ad\u0131m 2/4] Kaynakta kesin IMDb aramas\u0131 yap\u0131l\u0131yor (${q})...`);
-        let searchUrl = `${baseUrl}/ajax-search?q=${encodeURIComponent(q)}`;
+        let searchUrl = `${baseUrl}/search?q=${encodeURIComponent(q)}`;
         try {
           let res = yield fetchWithTimeout(searchUrl, {
             headers: {
@@ -1527,7 +1637,7 @@ function getStreams(idObj, mediaType, seasonNum, episodeNum) {
         let title = yield getTmdbTitle(norm.tmdbId, norm.mediaType);
         if (title) {
           W(PROVIDER_NAME, `Ba\u015Fl\u0131k ile arama deneniyor: "${title}"...`);
-          let searchUrl = `${baseUrl}/ajax-search?q=${encodeURIComponent(title)}`;
+          let searchUrl = `${baseUrl}/search?q=${encodeURIComponent(title)}`;
           try {
             let res = yield fetchWithTimeout(searchUrl, {
               headers: {
@@ -1554,7 +1664,34 @@ function getStreams(idObj, mediaType, seasonNum, episodeNum) {
         return [];
       }
       let contentLink = "";
+      let wantYear = null;
+      try {
+        wantYear = yield getTmdbYear(norm.tmdbId, norm.mediaType);
+      } catch (_) {
+      }
+      if (wantYear) {
+        W(PROVIDER_NAME, `[Do\u011Frulama] TMDB y\u0131l\u0131: ${wantYear}`);
+      }
+      /* Oncelik: (1) tip + yil eslesen ilk sonuc, (2) tip eslesen en yuksek IMDb,
+         (3) mevcut davranis (ilk gecerli link). */
+      let sameType = searchResults.filter((item) => {
+        let u = item.url || "";
+        return norm.isTv ? u.includes("/dizi/") || u.includes("/series/") : u.includes("/film/") || u.includes("/movies/");
+      });
+      let pick = null;
+      if (wantYear) {
+        pick = sameType.find((item) => parseInt(item.year, 10) === wantYear) || null;
+      }
+      if (!pick && sameType.length > 0) {
+        pick = sameType.slice().sort((a, b) => (Number(b.imdb) || 0) - (Number(a.imdb) || 0))[0];
+      }
+      if (pick && pick.url) {
+        contentLink = pick.url;
+        W(PROVIDER_NAME, `Se\u00E7ilen sonu\u00E7: ${pick.title || "?"} (${pick.year || "?"})`);
+      }
       for (let item of searchResults) {
+        if (contentLink)
+          break;
         let u = item.url;
         if (u) {
           if (norm.isTv && (u.includes("/dizi/") || u.includes("/series/"))) {

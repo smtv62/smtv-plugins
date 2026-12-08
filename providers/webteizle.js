@@ -60,39 +60,10 @@ function titleToSlug(title) {
 }
 
 // ── Sayfa Bulma ───────────────────────────────────────────────
-function findFilmPage(titleTr, titleEn) {
-  var slugTr = titleToSlug(titleTr);
-  var slugEn = titleToSlug(titleEn);
-
-  var candidates = [];
-  if (slugTr) {
-    candidates.push(BASE_URL + '/izle/dublaj/' + slugTr);
-    candidates.push(BASE_URL + '/izle/altyazi/' + slugTr);
-  }
-  if (slugEn && slugEn !== slugTr) {
-    candidates.push(BASE_URL + '/izle/dublaj/' + slugEn);
-    candidates.push(BASE_URL + '/izle/altyazi/' + slugEn);
-  }
-
-  function tryNext(i) {
-    if (i >= candidates.length) return searchFallback(titleTr, titleEn);
-    var url = candidates[i];
-    return fetch(url, { headers: HEADERS })
-      .then(function(r) {
-        if (!r.ok) return tryNext(i + 1);
-        return r.text().then(function(html) {
-          if (html.indexOf('data-id') === -1) return tryNext(i + 1);
-          return { url: url, html: html };
-        });
-      })
-      .catch(function() { return tryNext(i + 1); });
-  }
-  return tryNext(0);
-}
-
-// ── Arama Fallback ────────────────────────────────────────────
-function searchFallback(titleTr, titleEn) {
-  var query = titleTr || titleEn;
+// Site yapisı: /ajax/arama.asp -> /hakkinda/<slug> (detay) -> /izle/{dublaj|altyazi}/<slug>
+// filmid ise izle sayfasindaki <div id="dilsec" data-id="..."> icindedir.
+function searchFilmDetail(titleTr, titleEn) {
+  var query = titleEn || titleTr;
   return fetch(BASE_URL + '/ajax/arama.asp', {
     method: 'POST',
     headers: Object.assign({}, HEADERS, {
@@ -106,12 +77,79 @@ function searchFallback(titleTr, titleEn) {
     if (data.status !== 'success') throw new Error('Arama basarisiz');
     var items = (data.results && data.results.filmler && data.results.filmler.results) || [];
     if (!items.length) throw new Error('Film bulunamadi');
-
-    var best = items[0];
-    var pageUrl = best.url.startsWith('http') ? best.url : BASE_URL + best.url;
-    return fetch(pageUrl, { headers: HEADERS })
-      .then(function(r) { return r.text().then(function(html) { return { url: pageUrl, html: html }; }); });
+    var slugEn = titleToSlug(titleEn);
+    var slugTr = titleToSlug(titleTr);
+    var best = null;
+    for (var i = 0; i < items.length; i++) {
+      var s = (items[i].url || '').split('/').pop().toLowerCase();
+      if (s === slugEn || s === slugTr) { best = items[i]; break; }
+    }
+    if (!best) best = items[0];
+    var detailUrl = best.url.startsWith('http') ? best.url : BASE_URL + best.url;
+    return fetch(detailUrl, { headers: HEADERS })
+      .then(function(r) { return r.text(); })
+      .then(function(html) { return { detailUrl: detailUrl, detailHtml: html }; });
   });
+}
+
+function openWatchPage(detail) {
+  var links = [];
+  var re = /href="(\/izle\/(?:dublaj|altyazi)\/[^"]+)"/g;
+  var m;
+  while ((m = re.exec(detail.detailHtml)) !== null) {
+    if (links.indexOf(m[1]) === -1) links.push(m[1]);
+  }
+  if (!links.length) return Promise.reject(new Error('Izle linki yok'));
+  links.sort(function(a, b) {
+    var da = a.indexOf('/dublaj/') !== -1 ? 0 : 1;
+    var db = b.indexOf('/dublaj/') !== -1 ? 0 : 1;
+    return da - db;
+  });
+  function tryNext(i) {
+    if (i >= links.length) return Promise.reject(new Error('Izle sayfasi acilamadi'));
+    var url = links[i].startsWith('http') ? links[i] : BASE_URL + links[i];
+    return fetch(url, { headers: HEADERS })
+      .then(function(r) { return r.ok ? r.text() : null; })
+      .then(function(html) {
+        if (html && /id="dilsec"/.test(html)) return { url: url, html: html };
+        return tryNext(i + 1);
+      })
+      .catch(function() { return tryNext(i + 1); });
+  }
+  return tryNext(0);
+}
+
+function findFilmPage(titleTr, titleEn) {
+  return searchFilmDetail(titleTr, titleEn)
+    .then(openWatchPage)
+    .catch(function() {
+      // son care: eski slug denemeleri
+      var candidates = [];
+      var slugTr = titleToSlug(titleTr);
+      var slugEn = titleToSlug(titleEn);
+      if (slugTr) {
+        candidates.push(BASE_URL + '/izle/dublaj/' + slugTr);
+        candidates.push(BASE_URL + '/izle/altyazi/' + slugTr);
+      }
+      if (slugEn && slugEn !== slugTr) {
+        candidates.push(BASE_URL + '/izle/dublaj/' + slugEn);
+        candidates.push(BASE_URL + '/izle/altyazi/' + slugEn);
+      }
+      function tryNext(i) {
+        if (i >= candidates.length) return Promise.reject(new Error('Film sayfasi bulunamadi'));
+        var url = candidates[i];
+        return fetch(url, { headers: HEADERS })
+          .then(function(r) {
+            if (!r.ok) return tryNext(i + 1);
+            return r.text().then(function(html) {
+              if (html.indexOf('id="dilsec"') === -1) return tryNext(i + 1);
+              return { url: url, html: html };
+            });
+          })
+          .catch(function() { return tryNext(i + 1); });
+      }
+      return tryNext(0);
+    });
 }
 
 // ── Parsers ───────────────────────────────────────────────────

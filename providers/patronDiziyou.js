@@ -222,14 +222,27 @@ function resolveDiziyou(epUrl, baseUrl) {
   return __async(this, null, function* () {
     try {
       console.log(`${PROVIDER_TAG} Kaynak aran\u0131yor: ${epUrl}`);
-      const html = yield fetchText(epUrl, {
+      let html = yield fetchText(epUrl, {
         headers: { "Referer": baseUrl }
       });
       if (!html) {
         console.error(`${PROVIDER_TAG} Kaynak sayfas\u0131 \xE7ekilemedi.`);
         return [];
       }
-      const iframeMatch = html.match(/<iframe[^>]+id=["']diziyouPlayer["'][^>]+src=["']([^"']+)["']/i) || html.match(/<iframe[^>]+src=["']([^"']+)["'][^>]+id=["']diziyouPlayer["']/i);
+      let iframeMatch = html.match(/<iframe[^>]+id=["']diziyouPlayer["'][^>]+src=["']([^"']+)["']/i) || html.match(/<iframe[^>]+src=["']([^"']+)["'][^>]+id=["']diziyouPlayer["']/i);
+      if (!iframeMatch) {
+        // Sayfa bir dizi/kategori (seri) sayfasi olabilir: player yok, ilk bolum sayfasina gec
+        const epHref = html.match(/href=["']([^"']*?-\d+-sezon-\d+-bolum[^"']*)["']/i) || html.match(/href=["']([^"']*?\/sezon-\d+\/bolum-\d+[^"']*)["']/i);
+        if (epHref && epHref[1]) {
+          const epPageUrl = fixUrl(epHref[1], baseUrl);
+          console.log(`${PROVIDER_TAG} Player yok, b\u00F6l\u00FCm sayfas\u0131na ge\u00E7iliyor: ${epPageUrl}`);
+          const epHtml = yield fetchText(epPageUrl, { headers: { "Referer": baseUrl } });
+          if (epHtml) {
+            html = epHtml;
+            iframeMatch = html.match(/<iframe[^>]+id=["']diziyouPlayer["'][^>]+src=["']([^"']+)["']/i) || html.match(/<iframe[^>]+src=["']([^"']+)["'][^>]+id=["']diziyouPlayer["']/i);
+          }
+        }
+      }
       if (!iframeMatch) {
         console.error(`${PROVIDER_TAG} Player iframe bulunamad\u0131.`);
         return [];

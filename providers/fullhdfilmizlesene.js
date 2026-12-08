@@ -63,6 +63,38 @@ function decodeRapidVid(encodedData) {
     } catch (e) { return null; }
 }
 
+// rapidvid.org sayfasindaki window._p8 obfuscation cozucu.
+// Cozulum bir JSON config; icindeki cm/tm degerleri HLS master playlist URL'idir.
+function decodeP8Config(encodedData) {
+    try {
+        if (!encodedData) return null;
+        var reversed = encodedData.split('').reverse().join('');
+        var step1 = universalAtob(reversed.replace(/[^A-Za-z0-9+/=]/g, ""));
+        var key = "K9L"; var adjusted = "";
+        for (var i = 0; i < step1.length; i++) {
+            var charCode = step1.charCodeAt(i);
+            var shift = (key.charCodeAt(i % key.length) % 5) + 1;
+            adjusted += String.fromCharCode(charCode - shift);
+        }
+        var json = universalAtob(adjusted.replace(/[^A-Za-z0-9+/=]/g, ""));
+        return JSON.parse(json);
+    } catch (e) { return null; }
+}
+
+// rapidvid player sayfasindan m3u8 kaynagini uret
+function extractRapidVidM3u8(playerHtml) {
+    if (!playerHtml) return null;
+    var m = playerHtml.match(/window\._p8\s*=\s*'([^']+)'/);
+    if (m) {
+        var cfg = decodeP8Config(m[1]);
+        if (cfg && typeof cfg.cm === 'string' && /^https?:\/\//.test(cfg.cm)) return cfg.cm;
+        if (cfg && typeof cfg.tm === 'string' && /^https?:\/\//.test(cfg.tm)) return cfg.tm;
+    }
+    var av = playerHtml.match(/av\(['"]([^'"]+)['"]\)/);
+    if (av) return decodeRapidVid(av[1]);
+    return null;
+}
+
 async function getStreamsFromAPI(vidid, movieTitle) {
     // v28.6'daki çalışan stabil mantık
     const fetchAtom = async () => {
@@ -72,15 +104,18 @@ async function getStreamsFromAPI(vidid, movieTitle) {
             if (data && data.html) {
                 let playerRes = await fetch(data.html.replace(/\\/g, ''), { headers: WORKING_HEADERS });
                 let playerHtml = await playerRes.text();
-                let avMatch = playerHtml.match(/av\(['"]([^'"]+)['"]\)/);
-                if (avMatch) {
-                    let url = decodeRapidVid(avMatch[1]);
-                    if (url) return { 
+                let url = extractRapidVidM3u8(playerHtml);
+                if (url) {
+                    return { 
                         name: movieTitle, 
                         title: "⌜ FULLHDFILM ⌟ | Atom | 🇹🇷 Dublaj", 
                         url: url, 
                         quality: "Auto", 
-                        headers: WORKING_HEADERS 
+                        headers: { 
+                            'User-Agent': WORKING_HEADERS['User-Agent'],
+                            'Referer': data.html.replace(/\\/g, ''),
+                            'Origin': BASE_URL
+                        } 
                     };
                 }
             }

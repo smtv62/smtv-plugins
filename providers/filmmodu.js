@@ -106,17 +106,18 @@ function findBestMatch(results, searchTitle, year) {
 
 // ── Yardımcı: FilmModu'nda arama yap ────────────────────────
 function searchFilmModu(title, year) {
-  var searchUrl = BASE_URL + '/film-ara?term=' + encodeURIComponent(title);
+  // Yeni site yapisi: /film-ara artik 404 → /ara?q= (form action + JSON-LD ile dogrulandi)
+  var searchUrl = BASE_URL + '/ara?q=' + encodeURIComponent(title);
   console.log('[FilmModu] Aranıyor: ' + searchUrl);
 
   return fetch(searchUrl, { headers: HEADERS, redirect: 'follow' })
     .then(function(r) {
       if (!r.ok) throw new Error('Arama başarısız: ' + r.status);
-      // Redirect olduysa zaten film sayfasındayız
+      // Tek sonuc varsa direkt film sayfasina yonlendiriliriz
       var finalUrl = r.url;
-      if (finalUrl && finalUrl !== searchUrl && finalUrl.indexOf('/film-ara') === -1) {
+      if (finalUrl && finalUrl !== searchUrl && /\/film\//.test(finalUrl)) {
         console.log('[FilmModu] Direkt film sayfasına yönlendirildi: ' + finalUrl);
-        return { redirectUrl: finalUrl, html: null };
+        return { redirectUrl: finalUrl.split('?')[0], html: null };
       }
       return r.text().then(function(html) { return { redirectUrl: null, html: html }; });
     })
@@ -127,29 +128,41 @@ function searchFilmModu(title, year) {
       var cheerio = require('cheerio-without-node-native');
       var $ = cheerio.load(result.html);
 
-      // Sayfa zaten bir film sayfası mı? (div.alternates varsa)
-      if ($('div.alternates').length > 0) {
-        var canonical = $('link[rel="canonical"]').attr('href') || '';
-        if (canonical) {
-          console.log('[FilmModu] Sayfa film sayfası, canonical: ' + canonical);
-          return canonical;
-        }
-        // canonical yoksa mevcut URL'i döndür
-        return searchUrl;
+      // Sayfa zaten bir film sayfasi mi?
+      var canonical = $('link[rel="canonical"]').attr('href') || '';
+      if (canonical && /\/film\//.test(canonical)) {
+        console.log('[FilmModu] Sayfa film sayfası, canonical: ' + canonical);
+        return canonical.split('?')[0];
       }
 
       var results = [];
-      $('div.movie').each(function() {
-        var a    = $(this).find('a').first();
-        var href = a.attr('href') || '';
-        var text = a.text().trim();
-        if (href) results.push({ href: href, text: text });
+      $('a[href*="/film/"]').each(function() {
+        var href = $(this).attr('href') || '';
+        var text = $(this).attr('title') || $(this).text().trim();
+        if (href && href.indexOf('/film/') !== -1) results.push({ href: href, text: text });
+      });
+
+      // Ayni link birden fazla kez gecebilir
+      var seen = {};
+      results = results.filter(function(x) {
+        if (seen[x.href]) return false;
+        seen[x.href] = true;
+        return true;
       });
 
       console.log('[FilmModu] Bulunan sonuç sayısı: ' + results.length);
       if (results.length === 0) return null;
 
-      return findBestMatch(results, title, year);
+      var matched = findBestMatch(results, title, year);
+      if (matched) return matched;
+
+      // Slug'lar Turkce olabildigi icin (Inception → /film/baslangic) baslik
+      // eslesmesi tutmayabilir; arama tek sonuc dondurduyse onu al.
+      if (results.length === 1) {
+        console.log('[FilmModu] Tek sonuç var, onu alıyorum: ' + results[0].href);
+        return results[0].href;
+      }
+      return null;
     });
 }
 
@@ -157,122 +170,118 @@ function searchFilmModu(title, year) {
 function fetchAlternateLinks(filmUrl) {
   console.log('[FilmModu] Film sayfası: ' + filmUrl);
 
+  function findSlug(html) {
+    var m = String(html).match(/data-pv="([^"]+)"/);
+    return m ? m[1] : null;
+  }
+  function findBase(html) {
+    var m = String(html).match(/src="(https?:\/\/[^"]+?\/assets\/js\/core\.js[^"]*)"/);
+    if (m) return m[1].replace(/\/assets\/js\/core\.js.*$/, '');
+    m = String(html).match(/src="(https?:\/\/[^"]+?\/e\/c\.js[^"]*)"/);
+    if (m) return m[1].replace(/\/e\/c\.js.*$/, '');
+    return null;
+  }
+
   return fetch(filmUrl, { headers: HEADERS })
     .then(function(r) {
       if (!r.ok) throw new Error('Film sayfası yüklenemedi: ' + r.status);
       return r.text();
     })
     .then(function(html) {
-      var cheerio = require('cheerio-without-node-native');
-      var $ = cheerio.load(html);
-      var links = [];
-
-      $('div.alternates a').each(function() {
-        var href = $(this).attr('href') || '';
-        var name = $(this).text().trim();
-        // Fragman ve Türkçe Dublaj linklerini atla, sadece Türkçe Altyazılı al
-        if (name && name !== 'Fragman' && name !== 'Türkçe Altyazılı' && href) {
-          links.push({ href: href, name: name });
-        }
-      });
-
-      console.log('[FilmModu] Kaynak linki sayısı: ' + links.length);
-      return links;
+      // Yeni site yapisi: <div data-pv="SLUG"> (core.js bunu player iframe'ine cevirir)
+      var slug = findSlug(html);
+      var base = findBase(html);
+      if (slug) {
+        console.log('[FilmModu] Player slug bulundu: ' + slug + (base ? ' @ ' + base : ''));
+        return [{ href: slug, name: 'Oynat', base: base }];
+      }
+      // Slug bazen yalnizca /izle sayfasinda olur
+      var izleUrl = String(filmUrl).replace(/\/+$/, '') + '/izle';
+      return fetch(izleUrl, { headers: HEADERS })
+        .then(function(r2) { return r2.ok ? r2.text() : ''; })
+        .then(function(html2) {
+          var slug2 = findSlug(html2);
+          var base2 = findBase(html2) || base;
+          if (slug2) console.log('[FilmModu] Player slug (/izle) bulundu: ' + slug2);
+          return slug2 ? [{ href: slug2, name: 'Oynat', base: base2 }] : [];
+        });
     });
 }
 
 // ── Yardımcı: Tek bir kaynak linkinden stream çek ───────────
-function fetchStreamsFromAlt(altLink, filmUrl) {
-  var altHeaders = Object.assign({}, HEADERS, { 'Referer': filmUrl });
+function fetchStreamsFromPlayer(altLink, filmUrl) {
+  /* Yeni site yapisi: film sayfasindaki data-pv slug'i, Pilavyer player'in
+     /assets/js/s.php?s=<slug> sayfasina gider; orada window.__PLAYER__ icinde
+     token'li HLS (stream) ve altyazi adresleri vardir. */
+  var playerBase = altLink.base || 'https://play2.pilavyerplay.top';
+  var pageUrl = playerBase + '/assets/js/s.php?s=' + encodeURIComponent(altLink.href);
+  console.log('[FilmModu] Player sayfası: ' + pageUrl);
 
-  return fetch(altLink.href, { headers: altHeaders })
+  // Origin kilidi var: yanlis Referer 403 donurur (dogrulandi)
+  var playerHeaders = Object.assign({}, HEADERS, { 'Referer': BASE_URL + '/' });
+
+  return fetch(pageUrl, { headers: playerHeaders })
     .then(function(r) {
-      if (!r.ok) return [];
+      if (!r.ok) {
+        console.log('[FilmModu] Player sayfası HTTP ' + r.status);
+        return [];
+      }
       return r.text();
     })
-    .then(function(altHtml) {
-      var videoIdMatch   = altHtml.match(/var videoId\s*=\s*'([^']+)'/);
-      var videoTypeMatch = altHtml.match(/var videoType\s*=\s*'([^']+)'/);
-
-      if (!videoIdMatch || !videoTypeMatch) {
-        console.log('[FilmModu] videoId/videoType bulunamadı: ' + altLink.href);
+    .then(function(html) {
+      var m = html.match(/window\.__PLAYER__\s*=\s*(\{[\s\S]*?\})\s*;\s*<\/script>/);
+      if (!m) {
+        console.log('[FilmModu] __PLAYER__ verisi bulunamadı');
+        return [];
+      }
+      var data;
+      try {
+        data = JSON.parse(m[1]);
+      } catch (e) {
+        console.log('[FilmModu] __PLAYER__ JSON hatası: ' + e.message);
+        return [];
+      }
+      if (!data || !data.stream) {
+        console.log('[FilmModu] Player stream adresi yok');
         return [];
       }
 
-      var videoId   = videoIdMatch[1];
-      var videoType = videoTypeMatch[1];
-      var sourceUrl = BASE_URL + '/get-source?movie_id=' + videoId + '&type=' + videoType;
+      var unesc = function(s) {
+        return String(s).replace(/\\u0026/g, '&').replace(/\\u003d/g, '=').replace(/\\u002f/g, '/');
+      };
+      var streamUrl = unesc(data.stream);
 
-      console.log('[FilmModu] get-source isteği: ' + sourceUrl);
-
-      var sourceHeaders = Object.assign({}, HEADERS, {
-        'Referer':          altLink.href,
-        'X-Requested-With': 'XMLHttpRequest',
-        'Accept':           'application/json, text/javascript, */*'
+      var subs = [];
+      (data.subs || []).forEach(function(s) {
+        if (!s || !s.src) return;
+        subs.push({
+          url:      unesc(s.src),
+          language: s.lang || 'tr',
+          label:    s.label || s.lang || 'Türkçe'
+        });
       });
 
-      return fetch(sourceUrl, { headers: sourceHeaders })
-        .then(function(r) {
-          if (!r.ok) return [];
-          return r.json();
-        })
-        .then(function(data) {
-          var streams = [];
+      var audioNote = (data.audios || []).map(function(a) { return a.label; }).filter(Boolean).join(' + ');
+      var qualityLabel = '1080p';
+      var streamObj = {
+        name:    'FilmModu',
+        title:   (data.title || altLink.name || 'FilmModu') + (audioNote ? ' • ' + audioNote : ''),
+        url:     streamUrl,
+        quality: qualityLabel,
+        type:    'hls',
+        headers: {
+          // Referer origin'e kilitli (filmmodu.cafe); token ayni IP'ye bagli
+          'Referer':    BASE_URL + '/',
+          'User-Agent': HEADERS['User-Agent']
+        }
+      };
+      if (subs.length) streamObj.subtitles = subs;
 
-          if (!data || !data.sources || data.sources.length === 0) {
-            console.log('[FilmModu] Kaynak bulunamadı: ' + altLink.name);
-            return streams;
-          }
-
-          // Altyazı varsa logla (Nuvio subtitle desteği için ileride kullanılabilir)
-          if (data.subtitle) {
-            console.log('[FilmModu] Altyazı mevcut: ' + data.subtitle);
-          }
-
-          // Altyazı URL'ini tam adrese çevir
-          var subtitleUrl = null;
-          if (data.subtitle) {
-            subtitleUrl = data.subtitle.startsWith('http')
-              ? data.subtitle
-              : BASE_URL + data.subtitle;
-          }
-
-          data.sources.forEach(function(source) {
-            if (!source.src) return;
-            var qualityLabel = source.label || source.res ? (source.res + 'p') : 'HD';
-            // m3u8 uzantısı yoksa ekle
-            var srcUrl = source.src;
-            if (srcUrl.indexOf('.m3u8') === -1) srcUrl = srcUrl + '.m3u8';
-            var streamObj = {
-              name:    'FilmModu',
-              title:   altLink.name + ' • ' + qualityLabel,
-              url:     srcUrl,
-              quality: qualityLabel,
-              type:    'hls',
-              headers: {
-                'Referer':    BASE_URL + '/',
-                'User-Agent': HEADERS['User-Agent']
-              }
-            };
-            if (subtitleUrl) {
-              streamObj.subtitles = [{
-                url:      subtitleUrl,
-                language: 'Türkçe',
-                label:    'Türkçe'
-              }];
-            }
-            streams.push(streamObj);
-            console.log('[FilmModu] Stream: ' + qualityLabel + ' | ' + source.src);
-          });
-          return streams;
-        })
-        .catch(function(err) {
-          console.error('[FilmModu] get-source hatası (' + altLink.name + '): ' + err.message);
-          return [];
-        });
+      console.log('[FilmModu] Stream: ' + qualityLabel + ' | ' + streamUrl.slice(0, 90) + '...');
+      return [streamObj];
     })
     .catch(function(err) {
-      console.error('[FilmModu] Alt link hatası (' + altLink.href + '): ' + err.message);
+      console.error('[FilmModu] Player hatası: ' + err.message);
       return [];
     });
 }
@@ -322,7 +331,7 @@ async function getStreams(tmdbId, mediaType, seasonNum, episodeNum) {
 
               // Tüm kaynak linklerini paralel işle
               var promises = altLinks.map(function(alt) {
-                return fetchStreamsFromAlt(alt, filmUrl);
+                return fetchStreamsFromPlayer(alt, filmUrl);
               });
 
               return Promise.all(promises).then(function(results) {
