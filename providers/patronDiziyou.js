@@ -66,7 +66,7 @@ module.exports = __toCommonJS(patronDiziyou_exports);
 
 // src/patronDiziyou/http.js
 var PROVIDER_TAG = "[Diziyou]";
-var FALLBACK_URL = "https://www.diziyou.one";
+var FALLBACK_URL = "https://www.diziyou.love";
 var DOMAINS_LIST_URL = "https://raw.githubusercontent.com/smtv62/smtv-plugins/main/domains.json";
 var HEADERS = {
   "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
