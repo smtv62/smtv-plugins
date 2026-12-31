@@ -83,7 +83,7 @@ var USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (
 var MOBILE_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 var GITHUB_URL = "https://raw.githubusercontent.com/smtv62/smtv-plugins/main/domains.json";
 var FALLBACK_DOMAINS = [
-  "https://dizipal2148.com"
+  "https://dizipal2171.com"
 ];
 var CACHE_TTL = 3e5;
 var ROOT = typeof globalThis !== "undefined" ? globalThis : typeof global !== "undefined" ? global : typeof window !== "undefined" ? window : {};
