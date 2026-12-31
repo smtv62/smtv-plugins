@@ -1,9 +1,9 @@
 {
   "id": "smtv-plugins",
   "name": "smTV Plugins",
-  "version": "2.1.2",
+  "version": "2.1.3",
   "author": "smTV",
-  "description": "smTV One icin ozel eklentiler — HDFilmCehennemi + patr0n/manitux kaynaklari",
+  "description": "smTV One icin ozel eklentiler — HDFilmCehennemi + patr0n/manitux + BigBullApp kaynaklari",
   "scrapers": [
     {
       "id": "hdfilmcehennemi",
@@ -257,6 +257,54 @@
       "supportsComments": false,
       "contentLanguage": ["tr"],
       "formats": ["m3u8", "mp4", "hls"],
+      "catalogs": []
+    },
+    {
+      "id": "dizirella",
+      "name": "DiziRella",
+      "description": "BigBullApp kaynagi: Turkce altyazili yabanci dizi arsivisi.",
+      "version": "1.0.33",
+      "filename": "providers/dizirella.js",
+      "supportedTypes": ["tv"],
+      "enabled": true,
+      "logo": "https://bigbullapp.github.io/assets/icons/dizirella.webp",
+      "supportsStreams": true,
+      "supportsSearch": false,
+      "supportsComments": false,
+      "contentLanguage": ["tr"],
+      "formats": ["m3u8", "mp4"],
+      "catalogs": []
+    },
+    {
+      "id": "dizilife",
+      "name": "DiziLife",
+      "description": "BigBullApp kaynagi: Turkce dublaj ve altyazili film ve dizi arsivisi.",
+      "version": "1.0.39",
+      "filename": "providers/dizilife.js",
+      "supportedTypes": ["tv", "movie"],
+      "enabled": true,
+      "logo": "https://bigbullapp.github.io/assets/icons/dizilife.webp",
+      "supportsStreams": true,
+      "supportsSearch": false,
+      "supportsComments": false,
+      "contentLanguage": ["tr"],
+      "formats": ["m3u8"],
+      "catalogs": []
+    },
+    {
+      "id": "dizibak",
+      "name": "DiziBak",
+      "description": "BigBullApp kaynagi: Turkce altyazili yabanci dizi arsivisi.",
+      "version": "1.0.17",
+      "filename": "providers/dizibak.js",
+      "supportedTypes": ["tv"],
+      "enabled": true,
+      "logo": "https://bigbullapp.github.io/assets/logo.png",
+      "supportsStreams": true,
+      "supportsSearch": false,
+      "supportsComments": false,
+      "contentLanguage": ["tr"],
+      "formats": ["m3u8"],
       "catalogs": []
     },
     {

@@ -13,6 +13,9 @@ smTV One icin ozel Nuvio JS eklentileri — tek depoda birden fazla kaynak.
 | PatronHDFilmDelisi | patron-hdfilmdelisi | film + dizi | hayir | aktif | @patr0n |
 | FilmEkseni | manitux-filmekseni | film + dizi | evet | aktif | manitux |
 | DiziBal | manitux-dizibal | film + dizi | evet | aktif | manitux |
+| DiziRella | dizirella | dizi | hayir | aktif | BigBullApp |
+| DiziLife | dizilife | film + dizi | hayir | aktif | BigBullApp |
+| DiziBak | dizibak | dizi | hayir | aktif | BigBullApp |
 
 Katalog destekli (ev satirlari icin): FilmEkseni, DiziBal.
 
@@ -32,6 +35,7 @@ Provider dosyalarinin cogu su upstream depolardan alinmis ve smTV test
 suite'inden gecmistir (kişisel kullanim):
 - `patr0nq/nuvioaddons` — @patr0n'un Nuvio eklentileri (patron-*.js)
 - `manitux-app/nuvio-test-plugins` — manitux'un Nuvio eklentileri (filmekseni.js, dizibal.js)
+- `F0Rextasy/bigbullapp-cs` — BigBullApp kaynaklari (dizirella.js, dizilife.js, dizibak.js), manifest `2.0.49`. Dizilife upstream'te kapaliydi; test edildi ve burada etkin.
 
 `hdfilmcehennemi.js` smTV tarafindan yazilmistir. U upstream'te LICENSE yok;
 tum attribution manifest aciklamalarinda korunur. Yalnizca kisisel kullanim.
